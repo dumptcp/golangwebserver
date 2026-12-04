@@ -105,6 +105,12 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o webserver .
 
 `CGO_ENABLED=0` means the build does not need a C compiler. When the command finishes, `ls` shows a file named `webserver`.
 
+On a modern x86-64 CPU (Intel Haswell, 2013, and AMD Excavator, 2015, or anything newer), you can optionally add `GOAMD64=v3`. The program then uses newer CPU instructions and will not run on older x86-64 machines. Leave it off when you are not sure. The other flags stay the same:
+
+```bash
+CGO_ENABLED=0 GOAMD64=v3 go build -trimpath -ldflags="-s -w" -o webserver .
+```
+
 ### 5. Put your website in the default folder
 
 The server reads a folder called `ROOT`. When you do not set `ROOT`, that folder is `/root/www`, and the home page is `index.html` inside it. This creates a one-page test site there.
@@ -361,6 +367,8 @@ $env:ROOT = "C:\www"
 .\webserver.exe
 ```
 
+On a modern 64-bit PC, `$env:GOAMD64 = "v3"` before `go build` is optional and does the same thing as on Linux. Keep `-trimpath -ldflags="-s -w"`. Skip it on an older PC.
+
 It listens on port 80. Open `http://127.0.0.1/`. If Windows refuses that port, run PowerShell as Administrator and start it again. There is no `setcap` and no `nft` on Windows.
 
 ## Troubleshooting / FAQ
@@ -456,6 +464,8 @@ git pull
 cd cache-all
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o webserver .
 ```
+
+The optional `GOAMD64=v3` from the [build step](#4-build-the-program) applies here too. Keep `-trimpath -ldflags="-s -w"`.
 
 Then start it the way you did before. If you use systemd, copy the new binary over the old one and restart the service:
 
