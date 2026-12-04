@@ -39,7 +39,7 @@ Pick another folder when you want a different tradeoff:
 
 Words used above:
 
-- **Shrink** means Brotli, a format that makes text smaller. HTML, CSS, JavaScript, JSON, and SVG are shrunk. Pictures, video, audio, and zip files are sent as they are. Serving starts once the files are read. The strongest compression then finishes in the background.
+- **Shrink** means Brotli and gzip, formats that make text smaller. HTML, CSS, JavaScript, JSON, and SVG are shrunk. The server sends Brotli when the request accepts it, gzip when the request accepts gzip but not Brotli, and the original file otherwise. The response includes `Vary: Accept-Encoding`. Pictures, video, audio, and zip files are sent as they are. Serving starts once the files are read. The strongest compression then finishes in the background.
 - **Keep for a year** means the browser may reuse its saved copy of a picture, stylesheet, or script and skip the download. Pages from `cache-all` and `cache-all-no-compression` use `public, max-age=300, stale-while-revalidate=60, stale-if-error=86400, no-transform`: fresh for 5 minutes, then one minute where a saved page can be shown while a new one is fetched, and up to a day of that saved page if the server answers with an error. Other files in those folders stay `public, max-age=31536000, immutable`.
 - **Ask on every visit** means the browser checks with the server. If nothing changed, the server answers `304 Not Modified` and sends no file body.
 - An **ETag** is a fingerprint of a file, and it is what makes that check work. The six folders whose names start with `cache-` send ETags. `no-cache` and `no-cache+compression` do not.
@@ -269,7 +269,7 @@ sudo env ROOT=/var/www/site CACHE_MEMORY=256M ./webserver
 | Name | Default | What it does | Example |
 |---|---|---|---|
 | `ROOT` | `/root/www` | Folder of website files. The home page is `index.html` in this folder. `/about/` is the file `about/index.html`. | `ROOT="$HOME/www"` |
-| `CACHE_MEMORY` | 1/4 of usable memory | RAM the server may use for file contents and their Brotli copies. A plain number is bytes. `K`, `M`, `G`, or `T` (optional `B` or `iB`) means kibibytes, mebibytes, gibibytes, or tebibytes, so `512M` is 512 MiB. Files that do not fit are read from disk when someone asks, with no Brotli copy. | `CACHE_MEMORY=512M` |
+| `CACHE_MEMORY` | 1/4 of usable memory | RAM the server may use for file contents and their Brotli and gzip copies. A plain number is bytes. `K`, `M`, `G`, or `T` (optional `B` or `iB`) means kibibytes, mebibytes, gibibytes, or tebibytes, so `512M` is 512 MiB. Files that do not fit are read from disk when someone asks, with no compressed copy. | `CACHE_MEMORY=512M` |
 | `MAX_IN_MEMORY` | `2097152` (2 MB) | One file larger than this is always read from disk, even when `CACHE_MEMORY` has room. The value is bytes, with no `M` suffix. | `MAX_IN_MEMORY=8388608` |
 | `MAX_CONNECTIONS` | unset (no cap) | How many connections are served at once. Unset or `0` means no cap. A positive number is the cap: past it, the extra connection gets `503 Service Unavailable`, `Retry-After: 1`, and an empty body, then it is closed. The server keeps accepting. | `MAX_CONNECTIONS=10000` |
 | `KEEP_ALIVE` | `120` | Seconds to keep an idle connection open so the next request can reuse it. 120 keeps a flood through Cloudflare from holding hundreds of thousands of idle connections open. A 910 second timeout let about 300,000 stay open, and when they all closed at once the leftover sockets cut off SSH. The smallest value is 1. | `KEEP_ALIVE=60` |

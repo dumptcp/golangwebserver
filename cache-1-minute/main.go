@@ -27,6 +27,7 @@ import (
 
 	"github.com/andybalholm/brotli"
 	"github.com/gofiber/fiber/v3"
+	"github.com/klauspost/compress/gzip"
 	"github.com/valyala/fasthttp"
 )
 
@@ -35,9 +36,9 @@ import (
 // This block is the only difference between the eight versions of this server; it
 // matches what the Rust version in the same folder of dumptcp/rustwebserver sends.
 
-// Keep a Brotli copy (strongest level) of every text file and send it to requests that
-// accept Brotli. Cloudflare always asks for Brotli and decompresses it for visitors
-// that cannot read it.
+// Keep a Brotli copy and a gzip copy of every text file. A request is answered
+// with Brotli, then gzip, then the file unchanged, based on Accept-Encoding.
+// Cloudflare asks for both and decompresses for visitors that cannot read them.
 const compression = true
 
 // Send an ETag with every file and answer 304 Not Modified while it still matches.
@@ -64,6 +65,7 @@ var (
 const (
 	brotliFast, brotliBest           = 6, 11
 	brotliMinWindow, brotliMaxWindow = 16, 22
+	gzipFast, gzipBest               = 6, 9
 
 	startupGCPercent = 25
 
@@ -146,6 +148,7 @@ var (
 	vCORP            = []byte("same-origin")
 	vPermissions     = []byte(permissionsPolicy)
 	vBr              = []byte("br")
+	vGzip            = []byte("gzip")
 	vHTTP10          = []byte("HTTP/1.0")
 	vRedirectCC      = []byte(redirectCacheControl)
 	vErrorCC         = []byte(errorCacheControl)
@@ -158,11 +161,16 @@ type variant struct {
 	enc  []byte // nil = sent as-is
 }
 
-// [original, Brotli]: Cloudflare always asks for `br, gzip` and decompresses Brotli
-// itself for clients without it, so no gzip copy is kept.
-type pickTable [2]variant
+// [original, Brotli, gzip]. Preference is Brotli, then gzip, then the original.
+// A coding the client did not accept, or a copy that was not smaller, stays
+// on the original bytes.
+type pickTable [3]variant
 
-const acceptBr = 1
+const (
+	acceptIdentity = 0
+	acceptBr       = 1
+	acceptGzip     = 2
+)
 
 type file struct {
 	ctype, cc, etag []byte
@@ -576,8 +584,9 @@ func serve(c fiber.Ctx) error {
 	return nil
 }
 
-// acceptMask reports whether the request accepts Brotli, per RFC 9110 §12.5.3: codings
-// are case-insensitive, `;q=0` refuses one, and `*` stands for every coding not named.
+// acceptMask picks Brotli, gzip, or the original for this request, per RFC 9110
+// §12.5.3: codings are case-insensitive, `;q=0` refuses one, and `*` stands for every
+// coding not named. Brotli wins over gzip when both are accepted.
 
 func serveDisk(ctx *fasthttp.RequestCtx, f *file, isGet bool) error {
 	req, h := &ctx.Request.Header, &ctx.Response.Header
@@ -632,19 +641,20 @@ func serveDisk(ctx *fasthttp.RequestCtx, f *file, isGet bool) error {
 
 func acceptMask(req *fasthttp.RequestHeader) int {
 	if !compression {
-		return 0
+		return acceptIdentity
 	}
 	ae := req.Peek(fiber.HeaderAcceptEncoding)
-	// What Cloudflare sends on every request; skip parsing it.
+	// What Cloudflare sends on every request; skip parsing it. Both codings
+	// are accepted, and Brotli wins.
 	if string(ae) == "gzip, br" || string(ae) == "br, gzip" {
 		return acceptBr
 	}
 	for _, b := range ae {
 		if (b < ' ' && b != '\t') || b > '~' {
-			return 0 // not a valid header value: send the file as-is
+			return acceptIdentity // not a valid header value: send the file as-is
 		}
 	}
-	var br, any int8 // 0 = not named, 1 = accepted, -1 = refused
+	var br, gz, any int8 // 0 = not named, 1 = accepted, -1 = refused
 	for len(ae) > 0 {
 		var item []byte
 		item, ae, _ = bytes.Cut(ae, []byte{','})
@@ -654,6 +664,8 @@ func acceptMask(req *fasthttp.RequestHeader) int {
 		switch {
 		case len(coding) == 2 && coding[0]|0x20 == 'b' && coding[1]|0x20 == 'r':
 			slot = &br
+		case len(coding) == 4 && coding[0]|0x20 == 'g' && coding[1]|0x20 == 'z' && coding[2]|0x20 == 'i' && coding[3]|0x20 == 'p':
+			slot = &gz
 		case len(coding) == 1 && coding[0] == '*':
 			slot = &any
 		default:
@@ -671,10 +683,15 @@ func acceptMask(req *fasthttp.RequestHeader) int {
 			}
 		}
 	}
+	// br, then gzip, then the original. q=0 refuses a coding. "*" covers a
+	// coding that was not named. A higher q on gzip does not beat Brotli.
 	if br == 1 || (br == 0 && any == 1) {
 		return acceptBr
 	}
-	return 0
+	if gz == 1 || (gz == 0 && any == 1) {
+		return acceptGzip
+	}
+	return acceptIdentity
 }
 
 func securityHeaders(h *fasthttp.ResponseHeader) {
@@ -980,8 +997,13 @@ func countLoaded() (mem, disk int, memBytes, diskBytes uint64) {
 		}
 		mem++
 		memBytes += uint64(len(f.body))
-		if p := f.pick.Load(); p != nil && p[acceptBr].enc != nil {
-			memBytes += uint64(len(p[acceptBr].body))
+		if p := f.pick.Load(); p != nil {
+			if p[acceptBr].enc != nil {
+				memBytes += uint64(len(p[acceptBr].body))
+			}
+			if p[acceptGzip].enc != nil {
+				memBytes += uint64(len(p[acceptGzip].body))
+			}
 		}
 	}
 	return mem, disk, memBytes, diskBytes
@@ -1034,16 +1056,20 @@ func add(rel, path string, body []byte) {
 	_, _ = h.Write(body)
 	sum := h.Sum64()
 
-	var br []byte
+	var br, gz []byte
 	if compression && compressible(ctype) {
 		br = smaller(brotliOf(body, brotliFast, brotliMaxWindow), body)
+		gz = smaller(gzipOf(body, gzipFast), body)
 	}
-	// The budget counts the file and its pre-compressed copy. If both do
+	// The budget counts the file and its pre-compressed copies. If they do
 	// not fit in what is left, the bytes are dropped and the file is served
 	// from disk with the same headers, status and ranges.
 	cost := uint64(len(body))
 	if br != nil {
 		cost += uint64(len(br))
+	}
+	if gz != nil {
+		cost += uint64(len(gz))
 	}
 	if !reserveCache(cost) {
 		addDisk(rel, path, len(body), sum)
@@ -1051,8 +1077,8 @@ func add(rel, path string, body []byte) {
 	}
 
 	f := &file{ctype: []byte(ctype), cc: []byte(cc), etag: []byte(fmt.Sprintf(`"%016x"`, sum)), body: body}
-	f.pick.Store(newPickTable(body, br))
-	f.ranges = br == nil
+	f.pick.Store(newPickTable(body, br, gz))
+	f.ranges = br == nil && gz == nil
 	f.size = len(body)
 	files[rel] = f
 }
@@ -1077,7 +1103,7 @@ func addDisk(rel, path string, size int, hash uint64) {
 
 	etag := fmt.Sprintf(`"%016x"`, hash)
 	f := &file{ctype: []byte(ctype), cc: []byte(cc), etag: []byte(etag), path: path, size: size, ranges: true}
-	f.pick.Store(newPickTable(nil, nil))
+	f.pick.Store(newPickTable(nil, nil, nil))
 	files[rel] = f
 }
 
@@ -1091,19 +1117,11 @@ func recompress() {
 		go func() {
 			defer wg.Done()
 			for f := range work {
-				old := f.pick.Load()[acceptBr]
-				oldExtra := 0
-				if old.enc != nil {
-					oldExtra = len(old.body)
-				}
-				br := smaller(brotliOf(f.body, brotliBest, brotliWindow(len(f.body))), old.body)
-				if br == nil && old.enc != nil {
-					br = old.body
-				}
-				newExtra := 0
-				if br != nil && len(br) < len(f.body) {
-					newExtra = len(br)
-				}
+				cur := f.pick.Load()
+				br := tighten(brotliOf(f.body, brotliBest, brotliWindow(len(f.body))), cur[acceptBr], f.body)
+				gz := tighten(gzipOf(f.body, gzipBest), cur[acceptGzip], f.body)
+				oldExtra := variantExtra(cur[acceptBr], f.body) + variantExtra(cur[acceptGzip], f.body)
+				newExtra := compressedExtra(br, f.body) + compressedExtra(gz, f.body)
 				// Best compression can add a copy the fast pass did not keep.
 				// Only store it while the cache budget still has room.
 				if newExtra > oldExtra {
@@ -1113,7 +1131,7 @@ func recompress() {
 				} else if oldExtra > newExtra {
 					releaseCache(uint64(oldExtra - newExtra))
 				}
-				f.pick.Store(newPickTable(f.body, br))
+				f.pick.Store(newPickTable(f.body, br, gz))
 			}
 		}()
 	}
@@ -1138,10 +1156,41 @@ func smaller(compressed, than []byte) []byte {
 	return nil
 }
 
-func newPickTable(body, br []byte) *pickTable {
-	t := pickTable{{body: body}, {body: body}}
+// tighten keeps compressed when it is smaller than the copy already stored.
+// A result that does not improve leaves the previous copy in place.
+func tighten(compressed []byte, old variant, raw []byte) []byte {
+	than := raw
+	if old.enc != nil {
+		than = old.body
+	}
+	next := smaller(compressed, than)
+	if next == nil && old.enc != nil {
+		return old.body
+	}
+	return next
+}
+
+func variantExtra(v variant, raw []byte) int {
+	if v.enc != nil && len(v.body) < len(raw) {
+		return len(v.body)
+	}
+	return 0
+}
+
+func compressedExtra(b, raw []byte) int {
+	if b != nil && len(b) < len(raw) {
+		return len(b)
+	}
+	return 0
+}
+
+func newPickTable(body, br, gz []byte) *pickTable {
+	t := pickTable{{body: body}, {body: body}, {body: body}}
 	if br != nil && len(br) < len(body) {
 		t[acceptBr] = variant{body: br, enc: vBr}
+	}
+	if gz != nil && len(gz) < len(body) {
+		t[acceptGzip] = variant{body: gz, enc: vGzip}
 	}
 	return &t
 }
@@ -1163,6 +1212,19 @@ func brotliOf(b []byte, quality, lgwin int) []byte {
 	w := brotli.NewWriterOptions(buf, brotli.WriterOptions{Quality: quality, LGWin: lgwin})
 	_, _ = w.Write(b)
 	_ = w.Close()
+	return buf.Bytes()
+}
+
+func gzipOf(b []byte, level int) []byte {
+	buf := bytes.NewBuffer(make([]byte, 0, len(b)/2))
+	w, err := gzip.NewWriterLevel(buf, level)
+	if err != nil {
+		return nil
+	}
+	_, _ = w.Write(b)
+	if err := w.Close(); err != nil {
+		return nil
+	}
 	return buf.Bytes()
 }
 
