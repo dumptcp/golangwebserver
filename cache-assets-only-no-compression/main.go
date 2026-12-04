@@ -507,6 +507,13 @@ func serve(c fiber.Ctx) error {
 	key := strings.TrimPrefix(p, "/")
 	f := files[key]
 	if f == nil {
+		// Browsers ask for /favicon.ico on their own. When that file is not
+		// in the site and favicon.png is, send them to the PNG. The 301 uses
+		// the same Cache-Control as every other redirect.
+		if key == "favicon.ico" && files["favicon.png"] != nil {
+			redirect(ctx, "/favicon.png")
+			return nil
+		}
 		if !strings.HasSuffix(p, "/") && files[key+"/"] != nil {
 			redirect(ctx, p+"/")
 			return nil
