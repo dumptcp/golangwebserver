@@ -31,7 +31,7 @@ import (
 )
 
 // ================================================================ settings
-// Version: cache-all-no-compression (every file cached for a year, no compression).
+// Version: cache-all-no-compression (HTML cached for 5 minutes, other files for a year, no compression).
 // This block is the only difference between the eight versions of this server; it
 // matches what the Rust version in the same folder of dumptcp/rustwebserver sends.
 
@@ -44,7 +44,7 @@ const compression = false
 const etags = true
 
 // Cache-Control for .html / .htm files, and for every other file.
-const htmlCacheControl = "public, max-age=31536000, immutable"
+const htmlCacheControl = "public, max-age=300, stale-while-revalidate=60, stale-if-error=86400, no-transform"
 const assetCacheControl = "public, max-age=31536000, immutable"
 
 // Add `no-transform` only to file types that are already compressed (images, fonts,

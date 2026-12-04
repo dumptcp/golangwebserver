@@ -22,25 +22,25 @@ This server is meant to run on port 80 behind Cloudflare. Cloudflare connects to
 
 The project has eight folders. Each folder is a full copy of the same server. The only difference is the settings block at the top of that folder's `main.go`. Run one folder.
 
-**Use `cache-all` for most sites.** It makes text files smaller, and it tells browsers to keep every file, including pages, for a year. The [quick start](#quick-start-5-minutes) uses this folder. After you change a page, restart the server and purge Cloudflare's cache, or visitors can keep the old page for up to a year.
+**Use `cache-all` for most sites.** It makes text files smaller. Browsers keep pages for 5 minutes and other files, such as pictures, CSS, and JavaScript, for a year. The [quick start](#quick-start-5-minutes) uses this folder. After you change a page, restart the server. A browser can keep the old page for 5 minutes, and for one more minute while it checks for a new copy. If the server answers with an error, it may keep that old page for a day. Purge Cloudflare when you want every visitor to see the new page right away.
 
 Pick another folder when you want a different tradeoff:
 
 | Folder | What it does |
 |---|---|
-| `cache-all` | Shrinks text files, and tells browsers to keep every file, including pages, for a year without asking again. |
+| `cache-all` | Shrinks text files. Browsers keep pages for 5 minutes and other files for a year without asking again. |
 | `cache-assets-only` | Shrinks text files. Browsers ask about pages on every visit, and keep pictures, CSS, and JavaScript for a year. |
 | `cache-1-minute` | Shrinks text files. Browsers keep pages for 1 minute and other files for a year. |
 | `no-cache` | Sends files as they are, and tells browsers to keep nothing. Handy while you are testing. |
 | `no-cache+compression` | Shrinks text files, and tells browsers to keep nothing. |
-| `cache-all-no-compression` | Tells browsers to keep every file for a year. It does not shrink files, so startup uses less CPU. |
+| `cache-all-no-compression` | Browsers keep pages for 5 minutes and other files for a year. It does not shrink files, so startup uses less CPU. |
 | `cache-assets-only-no-compression` | Browsers ask about pages on every visit and keep other files for a year. It does not shrink files. |
 | `cache-1-minute-no-compression` | Browsers keep pages for 1 minute and other files for a year. It does not shrink files. |
 
 Words used above:
 
 - **Shrink** means Brotli, a format that makes text smaller. HTML, CSS, JavaScript, JSON, and SVG are shrunk. Pictures, video, audio, and zip files are sent as they are. Serving starts once the files are read. The strongest compression then finishes in the background.
-- **Keep for a year** means the browser may reuse its saved copy and skip the download.
+- **Keep for a year** means the browser may reuse its saved copy of a picture, stylesheet, or script and skip the download. Pages from `cache-all` and `cache-all-no-compression` use `public, max-age=300, stale-while-revalidate=60, stale-if-error=86400, no-transform`: fresh for 5 minutes, then one minute where a saved page can be shown while a new one is fetched, and up to a day of that saved page if the server answers with an error. Other files in those folders stay `public, max-age=31536000, immutable`.
 - **Ask on every visit** means the browser checks with the server. If nothing changed, the server answers `304 Not Modified` and sends no file body.
 - An **ETag** is a fingerprint of a file, and it is what makes that check work. The six folders whose names start with `cache-` send ETags. `no-cache` and `no-cache+compression` do not.
 - Every folder can send a piece of a file (a byte range). Video players need that to skip ahead.
@@ -294,7 +294,7 @@ In the Cloudflare dashboard:
 3. Turn on **Always Use HTTPS** (SSL/TLS → Edge Certificates).
 4. Turn on **Smart Tiered Cache** (Caching → Tiered Cache).
 
-`cache-all` tells caches to keep HTML for a year. Cloudflare does not cache HTML on its own. To make it follow the header this server sends, add a Cache Rule (Caching → Cache Rules): **Eligible for cache**, Edge TTL **Use cache-control header if present**, Browser TTL **Respect origin**. After you change the site, purge the cache (Caching → Configuration → Purge Everything). To cache `.json` as well, add a rule whose file extension is `json`, with the same TTL settings.
+`cache-all` tells caches to keep HTML for 5 minutes (`max-age=300`), to show a stale page for one more minute while they recheck (`stale-while-revalidate=60`), and to keep serving that page for a day if the origin errors (`stale-if-error=86400`). Pictures, CSS, and JavaScript stay cached for a year. Cloudflare does not cache HTML on its own. To make it follow the header this server sends, add a Cache Rule (Caching → Cache Rules): **Eligible for cache**, Edge TTL **Use cache-control header if present**, Browser TTL **Respect origin**. After you change the site, purge the cache (Caching → Configuration → Purge Everything) when the new page should show up immediately. To cache `.json` as well, add a rule whose file extension is `json`, with the same TTL settings.
 
 ### The firewall file
 
@@ -464,7 +464,7 @@ sudo cp "$HOME/golangwebserver/cache-all/webserver" /usr/local/bin/webserver
 sudo systemctl restart webserver
 ```
 
-With `cache-all`, purge Cloudflare after a content change, or visitors can keep the old page for up to a year.
+With `cache-all`, a browser can show the old page for about 5 minutes after a restart, or for a day if the server is failing. Purge Cloudflare when the new page should show up immediately.
 
 ### How to upload your real site
 
