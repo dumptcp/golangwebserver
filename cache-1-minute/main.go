@@ -31,32 +31,18 @@ import (
 	"github.com/valyala/fasthttp"
 )
 
-// ================================================================ settings
-// Version: cache-1-minute (HTML cached for 1 minute, other files for a year).
-// This block is the only difference between the eight versions of this server; it
-// matches what the Rust version in the same folder of dumptcp/rustwebserver sends.
-
-// Keep a Brotli copy and a gzip copy of every text file. A request is answered
-// with Brotli, then gzip, then the file unchanged, based on Accept-Encoding.
-// Cloudflare asks for both and decompresses for visitors that cannot read them.
 const compression = true
 
-// Send an ETag with every file and answer 304 Not Modified while it still matches.
 const etags = true
 
-// Cache-Control for .html / .htm files, and for every other file.
 const htmlCacheControl = "public, max-age=60, no-transform"
 const assetCacheControl = "public, max-age=31536000, immutable, no-transform"
 
-// Add `no-transform` only to file types that are already compressed (images, fonts,
-// video, ...), so Cloudflare can still compress text files itself.
 const noTransformOnlyForPrecompressedTypes = false
 
-// Cache-Control for redirects, and for 404 / 405 / 416 responses.
 const redirectCacheControl = "public, max-age=31536000, immutable, no-transform"
 const errorCacheControl = "no-store"
 
-// ================================================================ server
 var (
 	siteRoot   = envStr("ROOT", "/root/www")
 	listenAddr = net.JoinHostPort(envStr("HOST", ""), envStr("PORT", "80"))
@@ -71,31 +57,18 @@ const (
 
 	defaultMaxInMemory = 2 * 1024 * 1024
 
-	// Unsent bytes allowed in the kernel send queue of one socket.
-	tcpNotSentLowat = 16 * 1024
-	// Used when physical memory and the cgroup limit cannot be read.
+	tcpNotSentLowat      = 16 * 1024
 	fallbackUsableMemory = 1 << 30
 
-	// Per-connection ceilings. readBufferSize is also the largest request head
-	// fasthttp accepts, so an incomplete header stops at 16 KB. The body stops
-	// at bodyLimit. Worst case while one request is in flight is that 16 KB
-	// read buffer, a 16 KB body and the 4 KB write buffer. ReduceMemoryUsage
-	// drops the read and body buffers between requests. A 128 KB head buffer
-	// pooled per connection is what let RSS climb into gigabytes on a site of
-	// a few dozen kilobytes.
 	readBufferSize  = 16 * 1024
 	writeBufferSize = 4 * 1024
 	bodyLimit       = 16 * 1024
 
-	// Seconds an idle keep-alive connection stays open. 120 keeps a
-	// Cloudflare-fronted flood from pinning hundreds of thousands of sockets.
-	// At 910 about 300k stayed open, and the mass close left an orphan-socket
-	// storm that killed SSH. KEEP_ALIVE overrides this (minimum 1).
 	defaultKeepAlive = 120
 
-	readTimeout     = 10 * time.Second // to receive a whole request
-	writeTimeout    = 30 * time.Second // slow or stalled readers are dropped here
-	shutdownTimeout = 30 * time.Second // Ctrl+C: finish in-flight requests first
+	readTimeout     = 10 * time.Second
+	writeTimeout    = 30 * time.Second
+	shutdownTimeout = 30 * time.Second
 
 	contentSecurityPolicy = "default-src 'self'; " +
 		"base-uri 'self'; " +
@@ -119,7 +92,6 @@ const (
 		"screen-wake-lock=(), sync-xhr=(), usb=(), xr-spatial-tracking=()"
 )
 
-// Header names and values, made once so a request only copies bytes.
 var (
 	hAcceptRanges    = []byte("Accept-Ranges")
 	hAllow           = []byte("Allow")
@@ -158,12 +130,9 @@ var (
 
 type variant struct {
 	body []byte
-	enc  []byte // nil = sent as-is
+	enc  []byte
 }
 
-// [original, Brotli, gzip]. Preference is Brotli, then gzip, then the original.
-// A coding the client did not accept, or a copy that was not smaller, stays
-// on the original bytes.
 type pickTable [3]variant
 
 const (
@@ -174,7 +143,7 @@ const (
 
 type file struct {
 	ctype, cc, etag []byte
-	body            []byte // nil if the file is served from disk
+	body            []byte
 	path            string
 	size            int
 
@@ -184,26 +153,17 @@ type file struct {
 }
 
 var (
-	maxInMemory = defaultMaxInMemory
-	// 0 means no connection cap. MAX_CONNECTIONS, when set above 0, is the cap.
+	maxInMemory    = defaultMaxInMemory
 	maxConnections = 0
-	// cacheBudget is the total RAM for file bodies and their pre-compressed
-	// copies. CACHE_MEMORY overrides it; the default is usable memory / 4.
-	cacheBudget uint64
-	cachedRAM   uint64
-	cacheMu     sync.Mutex
+	cacheBudget    uint64
+	cachedRAM      uint64
+	cacheMu        sync.Mutex
 )
 
-// overloadResponse is the whole answer past MAX_CONNECTIONS.
 var overloadResponse = []byte("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n")
 
-// How long a rejected connection may wait for the request bytes already on
-// their way. Closing with those bytes still unread makes the kernel abort
-// the socket, and the client never sees the 503. The wait runs off the
-// accept loop.
 const overloadDrain = 20 * time.Millisecond
 
-// fileStream closes the underlying file after fasthttp finishes sending it.
 type fileStream struct {
 	r io.Reader
 	c io.Closer
@@ -212,8 +172,6 @@ type fileStream struct {
 func (f fileStream) Read(p []byte) (int, error) { return f.r.Read(p) }
 func (f fileStream) Close() error               { return f.c.Close() }
 
-// files maps a path (without the leading "/") to its file. A folder's index.html is
-// also found under "folder/" (and the top one under ""), so no request builds a key.
 var files = map[string]*file{}
 
 var contentTypes = map[string]string{
@@ -296,8 +254,6 @@ func main() {
 
 	maxInMemory = int(envUint("MAX_IN_MEMORY", defaultMaxInMemory))
 	usable := usableMemory()
-	// Raise the soft open-file limit to the hard limit. This does not cap
-	// connections; the kernel still refuses a new socket at EMFILE.
 	raiseOpenFileLimit()
 	maxConnections = connectionCap()
 
@@ -305,7 +261,6 @@ func main() {
 	if keepAlive < 1 {
 		log.Fatalf("bad KEEP_ALIVE: must be at least 1")
 	}
-	// A value that does not fit in a time.Duration would wrap negative.
 	if keepAlive > uint64(math.MaxInt64/int64(time.Second)) {
 		log.Fatalf("bad KEEP_ALIVE: %d", keepAlive)
 	}
@@ -317,13 +272,6 @@ func main() {
 
 	normalGCPercent := debug.SetGCPercent(startupGCPercent)
 
-	// Bind before loading files, so a port that is privileged or already
-	// taken fails before a large site is read.
-	// Listen reads /proc/sys/net/core/somaxconn and passes that value to
-	// listen(2), so the accept backlog is already the kernel maximum.
-	// On Linux, TCP_NOTSENT_LOWAT and TCP_USER_TIMEOUT are set on the
-	// listening socket before bind. Linux copies both onto accepted sockets
-	// (inet_csk_clone_lock does not clear them).
 	ln, err := listen(listenAddr)
 	if err != nil {
 		fatalListen(err)
@@ -349,32 +297,19 @@ func main() {
 		debug.FreeOSMemory()
 	}()
 
-	// fasthttp answers 503 on its own once Concurrency workers are busy, and
-	// that response is not the one this server sends. Concurrency is
-	// math.MaxInt32 so the worker pool does not turn connections away.
-	// Workers are created on demand, so the ceiling does not allocate them
-	// up front. When MAX_CONNECTIONS is set above 0, the listener below
-	// enforces that cap and writes the exact 503.
-	// SleepWhenConcurrencyLimitsExceeded stays 0: the accept loop never waits.
 	app := fiber.New(fiber.Config{
-		ReadTimeout:     readTimeout,
-		WriteTimeout:    writeTimeout,
-		IdleTimeout:     idleTimeout,
-		ReadBufferSize:  readBufferSize,
-		WriteBufferSize: writeBufferSize,
-		BodyLimit:       bodyLimit,
-		// This server never reads a form. Skip the parse so a multipart
-		// upload is not allocated before the 405 is sent.
+		ReadTimeout:                  readTimeout,
+		WriteTimeout:                 writeTimeout,
+		IdleTimeout:                  idleTimeout,
+		ReadBufferSize:               readBufferSize,
+		WriteBufferSize:              writeBufferSize,
+		BodyLimit:                    bodyLimit,
 		DisablePreParseMultipartForm: true,
-		// Drop read and body buffers between requests. Idle keep-alive
-		// connections would otherwise retain them until the connection
-		// closes. The cost is more allocations on a busy connection.
-		ReduceMemoryUsage: true,
-		Concurrency:       math.MaxInt32,
-		// The handler reads the path as sent; these skip a lowercased copy of it.
-		CaseSensitive: true,
-		StrictRouting: true,
-		ErrorHandler:  onError,
+		ReduceMemoryUsage:            true,
+		Concurrency:                  math.MaxInt32,
+		CaseSensitive:                true,
+		StrictRouting:                true,
+		ErrorHandler:                 onError,
 	})
 	app.All("/*", serve)
 
@@ -417,8 +352,6 @@ func main() {
 	<-done
 }
 
-// connGate counts connections handed to the server. The cap is
-// MAX_CONNECTIONS. Past it the listener answers 503 itself.
 type connGate struct {
 	open atomic.Int64
 	max  int64
@@ -440,10 +373,6 @@ func (g *connGate) release() {
 	g.open.Add(-1)
 }
 
-// capListener accepts every connection. Under the cap the raw connection is
-// returned, so fasthttp can still use writev and sendfile. Over the cap the
-// connection is answered with 503 on another goroutine and Accept goes back
-// for the next one, so the accept loop does not stall and does not stop.
 type capListener struct {
 	net.Listener
 	gate *connGate
@@ -458,14 +387,10 @@ func (l *capListener) Accept() (net.Conn, error) {
 		if l.gate.acquire() {
 			return c, nil
 		}
-		// Answer off the accept loop so a slow client cannot stall it.
 		go rejectOverload(c)
 	}
 }
 
-// rejectOverload writes the 503 and closes. It first drops request bytes
-// that arrive within overloadDrain, so close is a normal FIN and the
-// response is what the client reads.
 func rejectOverload(c net.Conn) {
 	defer c.Close()
 	_ = c.SetReadDeadline(time.Now().Add(overloadDrain))
@@ -480,7 +405,6 @@ func rejectOverload(c net.Conn) {
 }
 
 func fatalListen(err error) {
-	// os.IsPermission does not unwrap a net.OpError from Listen.
 	if errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) {
 		log.Fatalf("cannot listen on %s: permission denied. Run as root, run `sudo setcap cap_net_bind_service=+ep %s`, or set PORT=8080 behind a reverse proxy.", listenAddr, os.Args[0])
 	}
@@ -494,7 +418,7 @@ func serve(c fiber.Ctx) error {
 	ctx := c.RequestCtx()
 	req, h := &ctx.Request.Header, &ctx.Response.Header
 	if !req.IsHTTP11() {
-		h.SetProtocol(vHTTP10) // HTTP/1.0 requests get an HTTP/1.0 answer, as in the Rust versions
+		h.SetProtocol(vHTTP10)
 	}
 	isGet := req.IsGet()
 	if !isGet && !req.IsHead() {
@@ -503,7 +427,6 @@ func serve(c fiber.Ctx) error {
 		return nil
 	}
 
-	// The path exactly as sent (Fiber 3.6+ resolves "." and ".." in c.Path()), decoded once.
 	raw := ctx.URI().PathOriginal()
 	p := decodePath(unsafe.String(unsafe.SliceData(raw), len(raw)))
 
@@ -515,9 +438,6 @@ func serve(c fiber.Ctx) error {
 	key := strings.TrimPrefix(p, "/")
 	f := files[key]
 	if f == nil {
-		// Browsers ask for /favicon.ico on their own. When that file is not
-		// in the site and favicon.png is, send them to the PNG. The 301 uses
-		// the same Cache-Control as every other redirect.
 		if key == "favicon.ico" && files["favicon.png"] != nil {
 			redirect(ctx, "/favicon.png")
 			return nil
@@ -584,10 +504,6 @@ func serve(c fiber.Ctx) error {
 	return nil
 }
 
-// acceptMask picks Brotli, gzip, or the original for this request, per RFC 9110
-// §12.5.3: codings are case-insensitive, `;q=0` refuses one, and `*` stands for every
-// coding not named. Brotli wins over gzip when both are accepted.
-
 func serveDisk(ctx *fasthttp.RequestCtx, f *file, isGet bool) error {
 	req, h := &ctx.Request.Header, &ctx.Response.Header
 	start, end := 0, 0
@@ -644,17 +560,15 @@ func acceptMask(req *fasthttp.RequestHeader) int {
 		return acceptIdentity
 	}
 	ae := req.Peek(fiber.HeaderAcceptEncoding)
-	// What Cloudflare sends on every request; skip parsing it. Both codings
-	// are accepted, and Brotli wins.
 	if string(ae) == "gzip, br" || string(ae) == "br, gzip" {
 		return acceptBr
 	}
 	for _, b := range ae {
 		if (b < ' ' && b != '\t') || b > '~' {
-			return acceptIdentity // not a valid header value: send the file as-is
+			return acceptIdentity
 		}
 	}
-	var br, gz, any int8 // 0 = not named, 1 = accepted, -1 = refused
+	var br, gz, any int8
 	for len(ae) > 0 {
 		var item []byte
 		item, ae, _ = bytes.Cut(ae, []byte{','})
@@ -683,8 +597,6 @@ func acceptMask(req *fasthttp.RequestHeader) int {
 			}
 		}
 	}
-	// br, then gzip, then the original. q=0 refuses a coding. "*" covers a
-	// coding that was not named. A higher q on gzip does not beat Brotli.
 	if br == 1 || (br == 0 && any == 1) {
 		return acceptBr
 	}
@@ -705,7 +617,6 @@ func securityHeaders(h *fasthttp.ResponseHeader) {
 	h.SetCanonical(hPermissions, vPermissions)
 }
 
-// plain answers with a status code, its name as a short text body and Cache-Control.
 func plain(ctx *fasthttp.RequestCtx, code int, cc []byte) {
 	h := &ctx.Response.Header
 	h.SetStatusCode(code)
@@ -720,8 +631,6 @@ func plain(ctx *fasthttp.RequestCtx, code int, cc []byte) {
 	}
 }
 
-// setBody hands the response its body. fasthttp leaves Content-Length out of a HEAD
-// answer whose body is empty, so it is set here, as the Rust versions send it.
 func setBody(ctx *fasthttp.RequestCtx, body []byte) {
 	ctx.Response.SetBodyRaw(body)
 	if len(body) == 0 {
@@ -729,8 +638,6 @@ func setBody(ctx *fasthttp.RequestCtx, body []byte) {
 	}
 }
 
-// onError answers requests that never reach serve: unknown methods get
-// 501 Not Implemented, unreadable requests an empty 400 (or the status fasthttp chose).
 func onError(c fiber.Ctx, err error) error {
 	code := fiber.StatusInternalServerError
 	var fe *fiber.Error
@@ -793,8 +700,6 @@ func visibleASCII(b []byte) bool {
 	return true
 }
 
-// redirectTarget percent-encodes a path for Location, keeping letters, digits and
-// / - _ . ~ $ & + , : ; = @, the same as the Rust version.
 func redirectTarget(dir string) []byte {
 	const hex = "0123456789ABCDEF"
 	out := make([]byte, 0, len(dir)+8)
@@ -811,7 +716,6 @@ func redirectTarget(dir string) []byte {
 	return out
 }
 
-// decodePath turns %XX sequences into bytes; anything else is left as it is.
 func decodePath(p string) string {
 	if strings.IndexByte(p, '%') < 0 {
 		return p
@@ -922,10 +826,6 @@ func load(root string) {
 		if err != nil || d == nil {
 			return nil
 		}
-		// Dotfiles and dot-directories are not served, except the
-		// .well-known directory and the files inside it. Symlinks are
-		// skipped: WalkDir does not follow them, and a symlink is not a
-		// regular file, so the link itself is not served either.
 		if path != root && strings.HasPrefix(d.Name(), ".") {
 			if d.Name() == ".well-known" && d.IsDir() {
 				return nil
@@ -944,9 +844,6 @@ func load(root string) {
 		}
 		rel, _ := filepath.Rel(root, path)
 		rel = filepath.ToSlash(rel)
-		// Larger than MAX_IN_MEMORY, or larger than the cache budget still
-		// free: hash it in a small buffer and serve it from disk. A site
-		// bigger than RAM is never read in whole.
 		if info.Size() > int64(maxInMemory) || uint64(info.Size()) > cacheRemaining() {
 			hash, size, err := hashFile(path)
 			if err != nil {
@@ -1061,9 +958,6 @@ func add(rel, path string, body []byte) {
 		br = smaller(brotliOf(body, brotliFast, brotliMaxWindow), body)
 		gz = smaller(gzipOf(body, gzipFast), body)
 	}
-	// The budget counts the file and its pre-compressed copies. If they do
-	// not fit in what is left, the bytes are dropped and the file is served
-	// from disk with the same headers, status and ranges.
 	cost := uint64(len(body))
 	if br != nil {
 		cost += uint64(len(br))
@@ -1122,8 +1016,6 @@ func recompress() {
 				gz := tighten(gzipOf(f.body, gzipBest), cur[acceptGzip], f.body)
 				oldExtra := variantExtra(cur[acceptBr], f.body) + variantExtra(cur[acceptGzip], f.body)
 				newExtra := compressedExtra(br, f.body) + compressedExtra(gz, f.body)
-				// Best compression can add a copy the fast pass did not keep.
-				// Only store it while the cache budget still has room.
 				if newExtra > oldExtra {
 					if !reserveCache(uint64(newExtra - oldExtra)) {
 						continue
@@ -1156,8 +1048,6 @@ func smaller(compressed, than []byte) []byte {
 	return nil
 }
 
-// tighten keeps compressed when it is smaller than the copy already stored.
-// A result that does not improve leaves the previous copy in place.
 func tighten(compressed []byte, old variant, raw []byte) []byte {
 	than := raw
 	if old.enc != nil {
@@ -1236,13 +1126,6 @@ func brotliWindow(size int) int {
 	return lgwin
 }
 
-// usableMemory is the RAM this process can use: the smaller of physical
-// memory and the cgroup limit. Physical memory is MemTotal on Linux and the
-// machine's RAM on macOS, FreeBSD and Windows. The cgroup limit is cgroup v2
-// memory.max, or, when that file is not present, cgroup v1
-// memory.limit_in_bytes (a huge unlimited sentinel is ignored). When neither
-// can be read, it falls back to fallbackUsableMemory. GOMEMLIMIT, the
-// connection cap and the default CACHE_MEMORY are all taken from this value.
 func usableMemory() uint64 {
 	total := physicalMemory()
 	limit := cgroupMemoryLimit()
@@ -1290,8 +1173,6 @@ func releaseCache(n uint64) {
 	cacheMu.Unlock()
 }
 
-// connectionCap is MAX_CONNECTIONS. Unset or 0 means no cap. A positive
-// value is how many connections are served at once.
 func connectionCap() int {
 	v := os.Getenv("MAX_CONNECTIONS")
 	if v == "" {
@@ -1317,8 +1198,6 @@ func connectionCapLabel(n int) string {
 	return strconv.Itoa(n)
 }
 
-// applyMemoryLimit sets the soft heap cap to half of usable memory when
-// GOMEMLIMIT is not already set, and returns the limit that is in effect.
 func applyMemoryLimit(usable uint64) int64 {
 	prev := debug.SetMemoryLimit(-1)
 	if os.Getenv("GOMEMLIMIT") != "" {
@@ -1335,9 +1214,6 @@ func applyMemoryLimit(usable uint64) int64 {
 	return int64(limit)
 }
 
-// listen builds the TCP listener. On Linux, TCP_NOTSENT_LOWAT and
-// TCP_USER_TIMEOUT are set on the socket before bind. Accepted sockets
-// inherit both.
 func listen(addr string) (net.Listener, error) {
 	var lc net.ListenConfig
 	configureListener(&lc)
@@ -1362,9 +1238,6 @@ func envUint(key string, fallback int) uint64 {
 	return uint64(fallback)
 }
 
-// envBytes reads a byte size. A bare integer is bytes. A suffix of K, M, G
-// or T (optional B or iB, any case) is a multiple of 1024, so 512M is
-// 512 MiB and 2G is 2 GiB.
 func envBytes(key string, fallback uint64) uint64 {
 	v := strings.TrimSpace(os.Getenv(key))
 	if v == "" {

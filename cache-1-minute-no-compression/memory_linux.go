@@ -6,7 +6,6 @@ import (
 	"strings"
 )
 
-// physicalMemory is MemTotal from /proc/meminfo, in bytes.
 func physicalMemory() uint64 {
 	b, err := os.ReadFile("/proc/meminfo")
 	if err != nil {
@@ -29,10 +28,6 @@ func physicalMemory() uint64 {
 	return 0
 }
 
-// cgroupMemoryLimit is the tightest cgroup memory limit for this process.
-// cgroup v2 memory.max is used when that file is present. Otherwise cgroup
-// v1 memory.limit_in_bytes is used. A huge v1 unlimited sentinel is ignored.
-// Zero means no numeric limit was found.
 func cgroupMemoryLimit() uint64 {
 	if n, present := cgroupV2Limit(); present {
 		return n
@@ -46,8 +41,6 @@ func cgroupV2Limit() (uint64, bool) {
 		if n, ok := readCgroupLimit("/sys/fs/cgroup/memory.max"); ok {
 			return n, true
 		}
-		// The file may exist and say "max" (unlimited). That still means the
-		// v2 controller is present, so the v1 file is not consulted.
 		if cgroupFilePresent("/sys/fs/cgroup/memory.max") {
 			return 0, true
 		}
@@ -88,9 +81,6 @@ func cgroupFilePresent(path string) bool {
 	return err == nil
 }
 
-// cgroupV1Limit reads memory.limit_in_bytes for this process's memory cgroup
-// and its parents, including /sys/fs/cgroup/memory/memory.limit_in_bytes.
-// The smallest numeric limit wins.
 func cgroupV1Limit() uint64 {
 	var smallest uint64
 	found := false
@@ -179,8 +169,6 @@ func selfCgroupV1MemoryDir() string {
 	return ""
 }
 
-// readCgroupLimit reads a numeric byte limit. "max" and the huge v1
-// unlimited sentinel (anything at or above 1<<62) are not numeric limits.
 func readCgroupLimit(path string) (uint64, bool) {
 	b, err := os.ReadFile(path)
 	if err != nil {

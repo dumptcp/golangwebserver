@@ -19,7 +19,6 @@ type memoryStatusEx struct {
 	AvailExtendedVirtual uint64
 }
 
-// physicalMemory is the machine's RAM in bytes.
 func physicalMemory() uint64 {
 	var st memoryStatusEx
 	st.Length = uint32(unsafe.Sizeof(st))
