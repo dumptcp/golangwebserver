@@ -868,16 +868,6 @@ func load(root string) {
 	}
 }
 
-func countFiles() int {
-	n := 0
-	for rel := range files {
-		if rel != "" && !strings.HasSuffix(rel, "/") {
-			n++
-		}
-	}
-	return n
-}
-
 func countLoaded() (mem, disk int, memBytes, diskBytes uint64) {
 	seen := map[*file]bool{}
 	for rel, f := range files {
