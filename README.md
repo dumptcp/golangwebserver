@@ -346,7 +346,7 @@ Remove only this firewall:
 sudo nft delete table inet webfw
 ```
 
-Every response also sends `Strict-Transport-Security`, which tells browsers to use HTTPS for this domain and all its subdomains for a year. That matches a site whose DNS is proxied by Cloudflare. If a subdomain is not on HTTPS, remove `; includeSubDomains` from `vHSTS` in `main.go`, build again, and restart.
+Every response also sends `Strict-Transport-Security`, which tells browsers to use HTTPS for this domain for a year. Subdomains are not included.
 
 ## Other systems
 
@@ -492,15 +492,9 @@ This server sends files that are already on disk. It answers `GET` and `HEAD`. A
 
 ### Fonts, scripts, or videos from other sites
 
-The server sends a Content-Security-Policy that allows pages to load things from your own site. A font, script, image, or embed hosted somewhere else is blocked until you allow that host. Open `main.go`, find `contentSecurityPolicy`, add the other site on the matching line, build again, and restart.
+Pages can load fonts, images, styles, scripts, videos, API calls, and embeds such as YouTube from any `https://` address. Google Fonts, CDN scripts, and analytics work without changes. A plain `http://` link to another site is blocked, so use its `https://` link. Other sites cannot put your pages in a frame. Your own pages can.
 
-| You want | Which part | What to add |
-|---|---|---|
-| Google Fonts | `style-src` and `font-src` | `https://fonts.googleapis.com` on `style-src`, `https://fonts.gstatic.com` on `font-src` |
-| A script from a CDN | `script-src` | the CDN, for example `https://cdn.jsdelivr.net` |
-| Images or video hosted elsewhere | `img-src` or `media-src` | the site they come from |
-| A YouTube embed | a new `frame-src` part | `https://www.youtube.com` |
-| Analytics or an API | `connect-src`, and `script-src` for its script | the site, for example `https://api.example.com` |
+The rule is the `Content-Security-Policy` header. To make it stricter, open `main.go`, find `contentSecurityPolicy`, and replace `https:` with the sites you use. Build again and restart.
 
 ### go: command not found
 
@@ -515,7 +509,7 @@ If that file is missing, step 1 did not finish. Run it again. `go version` shoul
 
 ## Benchmarks
 
-On Tuesday Nov 24, 2026 (4:16–4:22 AM PT), the phoenixNAP dedicated server in Chicago (Intel Xeon E-2388G, 8 cores / 16 threads, 62 GiB RAM, Ubuntu 26.04.1, kernel 7.0, tuned sysctl and BBR) built each server's `cache-all` from main and ran it alone on 127.0.0.1 with its default settings (keep-alive 910s, no logging), serving the same 7-file site. The builds were [rawrustwebserver](https://github.com/dumptcp/rawrustwebserver) `9832e7b`, [rustwebserver](https://github.com/dumptcp/rustwebserver) `4ec454c`, and this repo `d63bff2`. The server was pinned with `taskset` to CPUs 0–3 and 8–11 (4 cores / 8 threads) and the load tool, oha 1.17.0, to CPUs 4–7 and 12–15, so the two never competed for a core. After a 3s warmup, oha ran three 10-second tests at 256 connections (Rust 1.100.0, Go 1.27.4), and the median is reported. The 4096-connection test is one 10-second run. "Home + Brotli" sends `Accept-Encoding: br` (3,128-byte response). "Home plain" sends `Accept-Encoding: identity` (13,976-byte response); the Nov 22 run left the header out, but oha then sends `gzip, compress, deflate, br` by default, so that row was really Brotli too.
+On Tuesday Nov 24, 2026, a dedicated server (Intel Xeon E-2388G, 8 cores / 16 threads, 62 GiB RAM, Ubuntu 26.04.1, kernel 7.0, tuned sysctl and BBR) built each server's `cache-all` from main and ran it alone on 127.0.0.1 with its default settings (keep-alive 910s, no logging), serving the same 7-file site. The builds were [rawrustwebserver](https://github.com/dumptcp/rawrustwebserver) `9832e7b`, [rustwebserver](https://github.com/dumptcp/rustwebserver) `4ec454c`, and this repo `d63bff2`. The server was pinned with `taskset` to CPUs 0–3 and 8–11 (4 cores / 8 threads) and the load tool, oha 1.17.0, to CPUs 4–7 and 12–15, so the two never competed for a core. After a 3s warmup, oha ran three 10-second tests at 256 connections (Rust 1.100.0, Go 1.27.4), and the median is reported. The 4096-connection test is one 10-second run. "Home + Brotli" sends `Accept-Encoding: br` (3,128-byte response). "Home plain" sends `Accept-Encoding: identity` (13,976-byte response); the Nov 22 run left the header out, but oha then sends `gzip, compress, deflate, br` by default, so that row was really Brotli too.
 
 **Requests/sec** (RPS) is how many requests came back each second (higher is better). **Typical latency** is p50, and **slow latency** is p99. **Transfer** is response bytes per second. Memory is peak RSS.
 

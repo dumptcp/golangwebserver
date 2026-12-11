@@ -72,18 +72,17 @@ const (
 
 	contentSecurityPolicy = "default-src 'self'; " +
 		"base-uri 'self'; " +
-		"form-action 'self'; " +
-		"frame-ancestors 'none'; " +
-		"img-src 'self' data: blob:; " +
-		"media-src 'self' data: blob:; " +
-		"style-src 'self' 'unsafe-inline'; " +
-		"script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; " +
+		"form-action 'self' https:; " +
+		"frame-ancestors 'self'; " +
+		"frame-src https:; " +
+		"img-src 'self' https: data: blob:; " +
+		"media-src 'self' https: data: blob:; " +
+		"style-src 'self' 'unsafe-inline' https:; " +
+		"script-src 'self' 'unsafe-inline' https: 'wasm-unsafe-eval'; " +
 		"worker-src 'self' blob:; " +
-		"font-src 'self'; " +
-		"connect-src 'self'; " +
-		"object-src 'none'; " +
-		"upgrade-insecure-requests; " +
-		"require-trusted-types-for 'script'; trusted-types 'none'"
+		"font-src 'self' https: data:; " +
+		"connect-src 'self' https:; " +
+		"object-src 'none'"
 
 	permissionsPolicy = "accelerometer=(), autoplay=(), camera=(), " +
 		"display-capture=(), encrypted-media=(), fullscreen=(self), " +
@@ -113,11 +112,11 @@ var (
 	vGetHead         = []byte("GET, HEAD")
 	vNosniff         = []byte("nosniff")
 	vReferrer        = []byte("strict-origin-when-cross-origin")
-	vDeny            = []byte("DENY")
-	vHSTS            = []byte("max-age=31536000; includeSubDomains; preload")
+	vDeny            = []byte("SAMEORIGIN")
+	vHSTS            = []byte("max-age=31536000")
 	vCSP             = []byte(contentSecurityPolicy)
 	vCOOP            = []byte("same-origin")
-	vCORP            = []byte("same-origin")
+	vCORP            = []byte("cross-origin")
 	vPermissions     = []byte(permissionsPolicy)
 	vBr              = []byte("br")
 	vGzip            = []byte("gzip")
