@@ -55,17 +55,17 @@ The steps use the `cache-all` folder. For another version, use that folder's nam
 
 ### 1. Install Go
 
-This downloads Go 1.27.4, the version named in `go.mod`, from the official site, checks the file, and installs it.
+This downloads Go 1.27.5, the version named in `go.mod`, from the official site, checks the file, and installs it.
 
 ```bash
 sudo apt update && sudo apt install -y curl ca-certificates git && bash <<'EOF'
 set -euo pipefail
 case "$(uname -m)" in
-  x86_64) arch=amd64; sum=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840 ;;
-  aarch64) arch=arm64; sum=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92 ;;
-  *) echo "This installer knows amd64 (x86_64) and arm64 (aarch64). This machine is $(uname -m). Install Go 1.27.4 or newer from https://go.dev/dl/ and continue at step 2."; exit 1 ;;
+  x86_64) arch=amd64; sum=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;;
+  aarch64) arch=arm64; sum=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb ;;
+  *) echo "This installer knows amd64 (x86_64) and arm64 (aarch64). This machine is $(uname -m). Install Go 1.27.5 or newer from https://go.dev/dl/ and continue at step 2."; exit 1 ;;
 esac
-curl -fsSL -o /tmp/go.tgz "https://go.dev/dl/go1.27.4.linux-${arch}.tar.gz"
+curl -fsSL -o /tmp/go.tgz "https://go.dev/dl/go1.27.5.linux-${arch}.tar.gz"
 echo "${sum}  /tmp/go.tgz" | sha256sum -c -
 sudo rm -rf /usr/local/go
 sudo tar -C /usr/local -xzf /tmp/go.tgz
@@ -76,7 +76,7 @@ hash -r
 go version
 ```
 
-The last line should start with `go version go1.27.4`. A new login already has Go on the `PATH`. If a later terminal says `go: command not found`, see [go: command not found](#go-command-not-found).
+The last line should start with `go version go1.27.5`. A new login already has Go on the `PATH`. If a later terminal says `go: command not found`, see [go: command not found](#go-command-not-found).
 
 ### 2. Download the project
 
@@ -350,11 +350,11 @@ Every response also sends `Strict-Transport-Security`, which tells browsers to u
 
 ## Other systems
 
-The same `cache-all` folder builds on macOS, FreeBSD, and Windows. `cloudflare.conf` is Linux nftables, so skip that file on these systems. The server still listens on port 80. Install Go 1.27.4 or newer from [go.dev/dl](https://go.dev/dl/) and check with `go version`.
+The same `cache-all` folder builds on macOS, FreeBSD, and Windows. `cloudflare.conf` is Linux nftables, so skip that file on these systems. The server still listens on port 80. Install Go 1.27.5 or newer from [go.dev/dl](https://go.dev/dl/) and check with `go version`.
 
 **macOS.** Use the `.pkg` installer from that page (Apple silicon or Intel). Then clone, build, and run with the same commands as Linux. Start it with `sudo ./webserver` so it can listen on port 80.
 
-**FreeBSD.** Install the official tarball, or install the `lang/go` package and confirm `go version` says 1.27.4 or newer. Then use the same clone, build, and run commands. Start it with `sudo ./webserver` so it can listen on port 80.
+**FreeBSD.** Install the official tarball, or install the `lang/go` package and confirm `go version` says 1.27.5 or newer. Then use the same clone, build, and run commands. Start it with `sudo ./webserver` so it can listen on port 80.
 
 **Windows.** Install Go from the `.msi` on that page. In PowerShell, from the `cache-all` folder:
 
@@ -507,7 +507,7 @@ source /etc/profile.d/go.sh
 go version
 ```
 
-If that file is missing, step 1 did not finish. Run it again. `go version` should start with `go version go1.27.4`.
+If that file is missing, step 1 did not finish. Run it again. `go version` should start with `go version go1.27.5`.
 
 ## Benchmarks
 
