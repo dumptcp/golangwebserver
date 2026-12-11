@@ -84,11 +84,7 @@ const (
 		"connect-src 'self' https:; " +
 		"object-src 'none'"
 
-	permissionsPolicy = "accelerometer=(), autoplay=(), camera=(), " +
-		"display-capture=(), encrypted-media=(), fullscreen=(self), " +
-		"geolocation=(), gyroscope=(), magnetometer=(), microphone=(), " +
-		"midi=(), payment=(), picture-in-picture=(self), publickey-credentials-get=(), " +
-		"screen-wake-lock=(), sync-xhr=(), usb=(), xr-spatial-tracking=()"
+	permissionsPolicy = "interest-cohort=(), browsing-topics=()"
 )
 
 var (
@@ -115,7 +111,7 @@ var (
 	vDeny            = []byte("SAMEORIGIN")
 	vHSTS            = []byte("max-age=31536000")
 	vCSP             = []byte(contentSecurityPolicy)
-	vCOOP            = []byte("same-origin")
+	vCOOP            = []byte("same-origin-allow-popups")
 	vCORP            = []byte("cross-origin")
 	vPermissions     = []byte(permissionsPolicy)
 	vBr              = []byte("br")

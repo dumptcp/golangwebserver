@@ -492,9 +492,11 @@ This server sends files that are already on disk. It answers `GET` and `HEAD`. A
 
 ### Fonts, scripts, or videos from other sites
 
-Pages can load fonts, images, styles, scripts, videos, API calls, and embeds such as YouTube from any `https://` address. Google Fonts, CDN scripts, and analytics work without changes. A plain `http://` link to another site is blocked, so use its `https://` link. Other sites cannot put your pages in a frame. Your own pages can.
+Pages can load fonts, images, styles, scripts, videos, API calls, and embeds such as YouTube from any `https://` address. Google Fonts, CDN scripts, and analytics work without changes. A plain `http://` link to another site is blocked, so use its `https://` link. Other sites cannot put your pages in a frame. Your own pages can. A page can open a login or payment window.
 
-The rule is the `Content-Security-Policy` header. To make it stricter, open `main.go`, find `contentSecurityPolicy`, and replace `https:` with the sites you use. Build again and restart.
+The rule for what a page may load is the `Content-Security-Policy` header. To make it stricter, open `main.go`, find `contentSecurityPolicy`, and replace `https:` with the sites you use. Build again and restart.
+
+`Permissions-Policy` is `interest-cohort=(), browsing-topics=()`. That opts out of those two ad-privacy features and leaves camera, microphone, location, autoplay, payment, fullscreen, and the other ordinary features on. `Cross-Origin-Opener-Policy` is `same-origin-allow-popups`. `Referrer-Policy` is `strict-origin-when-cross-origin`.
 
 ### go: command not found
 
