@@ -159,14 +159,6 @@ var overloadResponse = []byte("HTTP/1.1 503 Service Unavailable\r\nConnection: c
 
 const overloadDrain = 20 * time.Millisecond
 
-type fileStream struct {
-	r io.Reader
-	c io.Closer
-}
-
-func (f fileStream) Read(p []byte) (int, error) { return f.r.Read(p) }
-func (f fileStream) Close() error               { return f.c.Close() }
-
 var files = map[string]*file{}
 
 var contentTypes = map[string]string{
@@ -546,7 +538,14 @@ func serveDisk(ctx *fasthttp.RequestCtx, f *file, isGet bool) error {
 		plain(ctx, fiber.StatusNotFound, vErrorCC)
 		return nil
 	}
-	ctx.Response.SetBodyStream(fileStream{r: io.NewSectionReader(fh, int64(start), int64(n)), c: fh}, n)
+	if start > 0 {
+		if _, err := fh.Seek(int64(start), io.SeekStart); err != nil {
+			fh.Close()
+			plain(ctx, fiber.StatusNotFound, vErrorCC)
+			return nil
+		}
+	}
+	ctx.Response.SetBodyStream(fh, n)
 	return nil
 }
 
@@ -916,24 +915,27 @@ func hashFile(path string) (uint64, int, error) {
 	return h.Sum64(), n, nil
 }
 
-func add(rel, path string, body []byte) {
+func fileMeta(rel string) (ctype, cc string) {
 	ext := strings.ToLower(filepath.Ext(rel))
-	ctype := contentTypes[ext]
+	ctype = contentTypes[ext]
 	if ctype == "" {
 		ctype = mime.TypeByExtension(ext)
 	}
 	if ctype == "" {
 		ctype = "application/octet-stream"
 	}
-
-	cc := assetCacheControl
+	cc = assetCacheControl
 	if ext == ".html" || ext == ".htm" {
 		cc = htmlCacheControl
 	}
 	if noTransformOnlyForPrecompressedTypes && !compressible(ctype) {
 		cc += ", no-transform"
 	}
+	return ctype, cc
+}
 
+func add(rel, path string, body []byte) {
+	ctype, cc := fileMeta(rel)
 	h := fnv.New64a()
 	_, _ = h.Write(body)
 	sum := h.Sum64()
@@ -963,23 +965,7 @@ func add(rel, path string, body []byte) {
 }
 
 func addDisk(rel, path string, size int, hash uint64) {
-	ext := strings.ToLower(filepath.Ext(rel))
-	ctype := contentTypes[ext]
-	if ctype == "" {
-		ctype = mime.TypeByExtension(ext)
-	}
-	if ctype == "" {
-		ctype = "application/octet-stream"
-	}
-
-	cc := assetCacheControl
-	if ext == ".html" || ext == ".htm" {
-		cc = htmlCacheControl
-	}
-	if noTransformOnlyForPrecompressedTypes && !compressible(ctype) {
-		cc += ", no-transform"
-	}
-
+	ctype, cc := fileMeta(rel)
 	etag := fmt.Sprintf(`"%016x"`, hash)
 	f := &file{ctype: []byte(ctype), cc: []byte(cc), etag: []byte(etag), path: path, size: size, ranges: true}
 	f.pick.Store(newPickTable(nil, nil, nil))
